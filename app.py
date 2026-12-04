@@ -40,7 +40,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(HERE, "strategy_config.json"), "r", encoding="utf-8") as f:
     CFG = json.load(f)
 
-VERSION = "v5.4.3"
+VERSION = "v5.5.0"
 KST = ZoneInfo("Asia/Seoul")
 
 # ───────────────────────── 거래소 API ─────────────────────────
@@ -502,6 +502,15 @@ def make_plans(c4, c15, struct, book, nodes, trig_state=None):
                        'support': base, 'target1': t1, 'target2': (min(higher) if higher else None),
                        'rr': round((t1 - entry) / (entry - stop), 2) if t1 else None,
                        'carried': carried, 'rr_met': met, 'stop_source': '구조 지지'}
+    pb_plan = plans.get('눌림') or {}
+    if pb_plan:
+        pb_plan['entry_type'] = '눌림 지정가'
+        pb_plan['noise_floor_pct'] = round(noise, 2); pb_plan['noise_source'] = noise_src
+        pb_plan['daily_range_pct'] = round(drange, 2); pb_plan['max_target_dist_pct'] = round(max_dist, 2)
+        pb_plan['target_dist_pct'] = (round((pb_plan['target1'] - pb_plan['entry']) / pb_plan['entry'] * 100, 2)
+                                      if pb_plan.get('target1') else None)
+        rec = pb_plan['entry'] + (pb_plan['entry'] - pb_plan['stop']) * CFG['exit']['recover_r']
+        pb_plan['recover'] = rec if not pb_plan.get('target1') or rec < pb_plan['target1'] else None
     out = plans.get('돌파') or {}
     if out:
         gap = (out['entry'] - now) / now * 100
@@ -514,7 +523,7 @@ def make_plans(c4, c15, struct, book, nodes, trig_state=None):
         out['wall_shift'] = moved
         rec = out['entry'] + (out['entry'] - out['stop']) * CFG['exit']['recover_r']
         out['recover'] = rec if not out.get('target1') or rec < out['target1'] else None
-    return out, plans.get('눌림'), trigger, round(noise, 2), round(drange, 2)
+    return out, (pb_plan or None), trigger, round(noise, 2), round(drange, 2)
 
 def apply_rule_stop(plan, c15, trig):
     """확인봉이 나왔으면 손절을 본인 규칙으로 교체 — 확인봉 저가 아래 또는 15분 60이평 아래 중 가까운 쪽.
@@ -603,8 +612,10 @@ def journal_block(r):
         + (f" ({p['rr']:.2f}R)" if p.get('rr') else ""),
         f"눌림 진입: {fmt_px(pb.get('entry'))} / 손절 {fmt_px(pb.get('stop'))} → 목표 {fmt_px(pb.get('target1'))}"
         + (f" ({pb['rr']:.2f}R)" if pb.get('rr') else "") if pb else "눌림 진입: 아래 매물대 없음",
-        f"판단: {r['decision']} · 진입봉 {ec.get('state','-')} ({ec.get('detail','')})",
-        f"알림 2개: 상방 {fmt_px(r['alerts'].get('up'))} / 하방 {fmt_px(r['alerts'].get('down'))}",
+        f"판단: {r['decision']}"
+        + (f" · 진입안 {r['active_plan']}" if r.get('active_plan') else "")
+        + f" · 진입봉 {ec.get('state','-')} ({ec.get('detail','')})",
+        f"알림 2개: {r['alerts'].get('kind','상방')} {fmt_px(r['alerts'].get('up'))} / 무효화 {fmt_px(r['alerts'].get('down'))}",
         f"무효화: {' · '.join(r['invalidations'][:3]) if r['invalidations'] else '-'}",
     ]
     if r['flags']['forbidden']:
@@ -674,6 +685,9 @@ def score_all(t, c4, c15, cd, now_dt=None, book=None, btc=None):
     if plan.get('carried'):
         warn.append(f"1차 목표를 바로 위 저항에서 {plan['carried']}칸 이월 (그 자리는 R이 기준 미만)")
 
+    # ── 두 진입안 중 어느 쪽이 성립하는가 (11/25 규칙: R이 기준 미달이면 눌림 진입가를 따로 잡는다)
+    ok_break = bool(plan and plan.get('stop_eligible') and plan.get('rr_met'))
+    ok_pull = bool(pullback and pullback.get('stop_eligible') and pullback.get('rr_met'))
     # ── 판정
     dclass = 'warn'
     if tv < lq['min_turnover_krw']:
@@ -688,25 +702,35 @@ def score_all(t, c4, c15, cd, now_dt=None, book=None, btc=None):
     elif not struct['valid']:
         miss = [s['name'] for s in struct['stages'] if s['ok'] is False]
         decision, summary = 'B형 관찰', '저점 상승은 확인. 미달 단계: ' + ', '.join(miss)
+    elif price_moved:
+        decision, summary = '기준가 낡음', '계획은 유효하나 현재가가 기준가에서 벗어났다. 다음 봉 확정 후 재탐색.'
+    elif ok_break and trig['state'] == '확인 완료':
+        decision, summary, dclass = 'B형 진입 검토', (
+            '5단계 통과 + 진입봉 3조건 확인 완료. 돌파 진입안으로 간다. 호가창에서 체결강도만 직접 확인.'), 'good'
+    elif ok_break:
+        decision, summary = 'B형 진입봉 대기', f"5단계 통과 · 돌파 진입안 성립. {trig['detail']}"
+    elif ok_pull:
+        decision, summary, dclass = 'B형 지정가 대기', (
+            f"돌파 진입안은 R {plan.get('rr') if plan.get('rr') is not None else '-'}로 기준 미달이지만, "
+            f"눌림 진입가 {fmt_px(pullback['entry'])}에서는 R {pullback['rr']:.2f}로 성립한다. "
+            f"그 자리에 지정가를 걸어두고 기다린다 (돌파봉 추격 아님)."), 'good'
     elif not plan or not plan.get('stop_eligible'):
         decision, summary = '손절 거리 부족', '구조는 유효하지만 규칙에서 나온 손절이 성립하지 않는다.'
     elif not plan.get('target1'):
         decision, summary = '구조상 먹을 게 적음', (
             f"진입가 +{plan.get('max_target_dist_pct', 0):.1f}% 안에 근거 있는 저항이 없다. "
             f"더 멀리 있는 전고점을 1차 목표로 끌어오지 않는다 — 그건 1차 목표가 아니다.")
-    elif not plan.get('rr_met'):
-        decision, summary = '구조상 먹을 게 적음', f"저항까지 R이 {CFG['targets']['min_rr']} 미만. 숫자를 지어내지 않고 넘긴다."
-    elif price_moved:
-        decision, summary = '기준가 낡음', '계획은 유효하나 현재가가 기준가에서 벗어났다. 다음 봉 확정 후 재탐색.'
-    elif trig['state'] == '확인 완료':
-        decision, summary, dclass = 'B형 진입 검토', '5단계 통과 + 진입봉 3조건 확인 완료. 호가창에서 체결강도만 직접 확인.', 'good'
     else:
-        decision, summary = 'B형 진입봉 대기', f"5단계 통과. {trig['detail']}"
+        decision, summary = '구조상 먹을 게 적음', (
+            f"돌파·눌림 두 진입안 모두 R이 {CFG['targets']['min_rr']} 미만이다. 숫자를 지어내지 않고 넘긴다.")
 
     if decision not in ('B형 진입 검토',) and trigger:
         summary += f" · 재판단 시점: {fmt_px(trigger)} 위로 몸통 마감 + 거래량 {CFG['entry_trigger']['volume_mult']:.1f}배."
 
-    alerts = {'up': trigger, 'down': (plan.get('stop') or struct.get('support'))}
+    act = pullback if (ok_pull and not ok_break) else plan
+    alerts = {'up': (act.get('entry') if (ok_pull and not ok_break) else trigger),
+              'down': (act.get('stop') or struct.get('support')),
+              'kind': ('눌림 지정가' if (ok_pull and not ok_break) else '돌파선')}
     r = {'market': t['market'].replace('KRW-', ''), 'price': live, 'basis_price': now,
          'measured_at': ref_now.strftime('%m/%d %H:%M'), 'price_gap_pct': round(gap, 2),
          'change': f(t.get('signed_change_rate')) * 100, 'turnover': tv, 'rvol': rv,
@@ -717,6 +741,7 @@ def score_all(t, c4, c15, cd, now_dt=None, book=None, btc=None):
          'daily_range_pct': drange, 'noise_floor_pct': noise,
          'decision': decision, 'decision_class': dclass, 'summary': summary,
          'plan': plan, 'pullback': pullback, 'entry_check': trig,
+         'active_plan': ('돌파' if ok_break else ('눌림' if ok_pull else None)),
          'flow': {'ratio': bk.get('ratio', 1.0), 'depth_krw': bk.get('depth_krw'),
                   'depth_multiple': mult, 'notes': ' · '.join(notes)},
          'flags': {'forbidden': forb, 'wick': wicks, 'warn': warn[:6]},
@@ -785,8 +810,9 @@ const won=v=>v>=1e8?(v/1e8).toFixed(2)+"억":Math.round(v).toLocaleString();
 const px=v=>v==null?'-':(v>=1000?Math.round(v).toLocaleString():v>=1?v.toFixed(2):v.toFixed(4));
 function cp(id,btn){const el=document.getElementById(id);if(!el)return;navigator.clipboard.writeText(el.textContent).then(()=>{btn.textContent='복사됨';setTimeout(()=>btn.textContent='복사',1500)}).catch(()=>{btn.textContent='길게 눌러 복사'})}
 const mark=o=>o===null?'<span class="st na">—</span>':(o?'<span class="st ok">○</span>':'<span class="st no">✕</span>');
-function planRow(name,p){if(!p)return `<tr><td>${name}</td><td colspan="4">자리 없음</td></tr>`;
- return `<tr><td>${name}</td><td>${px(p.entry)}</td><td>${px(p.stop)}</td><td>${px(p.target1)}</td><td>${p.rr==null?'-':p.rr.toFixed(2)+'R'}</td></tr>`}
+function planRow(name,p,on){if(!p)return `<tr><td>${name}</td><td colspan="4">자리 없음</td></tr>`;
+ const s=on?' style="font-weight:800;background:#ecfdf3"':'';
+ return `<tr${s}><td>${name}${on?' ◀':''}</td><td>${px(p.entry)}</td><td>${px(p.stop)}</td><td>${px(p.target1)}</td><td>${p.rr==null?'-':p.rr.toFixed(2)+'R'}</td></tr>`}
 async function scan(){const s=document.querySelector('#status');s.textContent='BTC 확인 → B형 후보 선별 → 진입 타이밍 분석 중…';
  document.querySelector('#list').innerHTML='';document.querySelector('#regime').innerHTML='';
  try{const r=await fetch('/api/scan');const d=await r.json();if(!r.ok||d.ok===false)throw new Error(d.detail||d.error||'API 오류');
@@ -801,14 +827,14 @@ async function scan(){const s=document.querySelector('#status');s.textContent='B
  <div class="stages">${x.stages.map(st=>`<div>${mark(st.ok)}<span class="sname">${esc(st.name)}</span><span class="snote">${esc(st.note)}</span></div>`).join('')}</div>
  <div class="trig">🎯 진입봉 3조건: ${esc(x.entry_check.state)} — ${esc(x.entry_check.detail)}</div>
  <table class="${x.decision_class==='bad'?'muted':''}"><tr><th>진입안</th><th>진입</th><th>손절</th><th>1차 목표</th><th>R:R</th></tr>
- ${planRow('돌파',x.plan)}${planRow('눌림',x.pullback)}</table>
+ ${planRow('돌파',x.plan,x.active_plan==='돌파')}${planRow('눌림',x.pullback,x.active_plan==='눌림')}</table>
  <div class="meta">1차 목표까지 ${x.plan&&x.plan.target_dist_pct!=null?'+'+x.plan.target_dist_pct.toFixed(2)+'%':'-'} (상한 ${x.plan&&x.plan.max_target_dist_pct!=null?x.plan.max_target_dist_pct.toFixed(1)+'%':'-'}) · 손절폭 ${x.plan&&x.plan.stop_pct!=null?x.plan.stop_pct.toFixed(2):'-'}% / 당일 고저폭 ${x.daily_range_pct.toFixed(2)}% · 하한 ${x.noise_floor_pct.toFixed(2)}% → <b>${x.plan&&x.plan.stop_eligible?'성립':'성립 안 함'}</b>
  ${x.plan&&x.plan.size_factor<1?' · <b>비중 '+(x.plan.size_factor*100).toFixed(0)+'%</b>':''}${x.plan&&x.plan.stop_source?' · 손절 근거 '+esc(x.plan.stop_source):''}${x.plan&&x.plan.recover?' · 원금회수 '+px(x.plan.recover):''}<br>
  호가 잔량비 ${x.flow.ratio.toFixed(2)}배 · ±1% 잔량 ${x.flow.depth_multiple==null?'미측정':x.flow.depth_multiple.toFixed(1)+'배(1회 진입금액 대비)'}${x.flow.notes?' · '+esc(x.flow.notes):''}</div>
  ${x.flags.forbidden.length?`<div class="fl"><span class="bad">⛔ 진입 금지: ${x.flags.forbidden.map(esc).join(' · ')}</span></div>`:''}
  ${x.flags.wick.length?`<div class="fl"><span class="warn">🪶 꼬리: ${x.flags.wick.map(esc).join(' · ')}</span></div>`:''}
  ${x.flags.warn.length?`<div class="fl"><span class="warn">⚠ ${x.flags.warn.map(esc).join(' · ')}</span></div>`:''}
- <div class="alert">🔔 알림 2개만 걸 것 — 상방 ${px(x.alerts.up)} / 하방 ${px(x.alerts.down)}</div>
+ <div class="alert">🔔 알림 2개만 걸 것 — ${esc(x.alerts.kind||'상방')} ${px(x.alerts.up)} / 무효화 ${px(x.alerts.down)}</div>
  <div class="fl"><span class="bad">무효화: ${x.invalidations.map(esc).join(' · ')}</span></div>
  <details class="jr"><summary>📋 일지용 요약</summary><pre id="j${i}">${esc((x.journal||[]).join('\n'))}</pre><button onclick="cp('j'+${i},this)">복사</button></details>
  </div>`).join('')||'<div class="card">조건을 통과한 종목이 없습니다.</div>';

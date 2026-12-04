@@ -30,6 +30,7 @@ import app as sc   # strategy_config.json과 전략 로직을 그대로 사용
 
 KST = sc.KST
 CACHE_DIR = os.path.join(sc.HERE, "bt_cache")
+ENTRY_DECISIONS = ("B형 진입 검토", "B형 지정가 대기")   # 돌파 확인 진입 / 눌림 지정가 진입
 ENTRY_DECISION = "B형 진입 검토"
 
 
@@ -126,15 +127,27 @@ def run_market(market, days, args):
         for key, ahead in (("fwd4h", 16), ("fwd24h", 96)):
             if i + ahead < len(c15):
                 d[key].append((sc.f(c15[i + ahead]["trade_price"]) - close) / close * 100)
-        if r["decision"] != ENTRY_DECISION:
+        if r["decision"] not in ENTRY_DECISIONS:
             i += 1
             continue
-        plan = r["plan"]
-        entry, stop, target = plan["entry"], plan["stop"], plan["target1"]
+        limit = r["decision"] == "B형 지정가 대기"
+        plan = (r["pullback"] if limit else r["plan"]) or {}
+        entry, stop, target = plan.get("entry"), plan.get("stop"), plan.get("target1")
+        if not (entry and stop and target):
+            i += 1
+            continue
         recover = plan.get("recover") if args.partial else None
         portion = sc.CFG.get("exit", {}).get("recover_portion_pct", 50) / 100 if args.partial else 0.0
         fill_idx = fill = None
-        if entry <= close * (1 + slip / 100):           # 현재가 진입: 다음 봉 시가에 체결
+        if limit:                                        # 눌림 지정가: 가격이 내려와 닿아야 체결
+            for j in range(i + 1, min(len(c15), i + 1 + args.entry_wait)):
+                o, l = sc.f(c15[j]["opening_price"]), sc.f(c15[j]["low_price"])
+                if l <= stop:
+                    break
+                if l <= entry:
+                    fill_idx, fill = j, min(o, entry)
+                    break
+        elif entry <= close * (1 + slip / 100):          # 현재가 진입: 다음 봉 시가에 체결
             o = sc.f(c15[i + 1]["opening_price"])
             if abs(o - entry) / entry * 100 <= slip and o > stop:
                 fill_idx, fill = i + 1, o
@@ -159,7 +172,7 @@ def run_market(market, days, args):
                        "청산시각": (opened(c15[x]) + timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M"),
                        "진입가": fill, "손절가": stop, "목표가": target,
                        "원금회수가": recover, "청산가": exit_price,
-                       "진입유형": plan.get("entry_type"), "손절근거": plan.get("stop_source") or "구조 지지",
+                       "판정": r["decision"], "진입유형": plan.get("entry_type"), "손절근거": plan.get("stop_source") or "구조 지지",
                        "진입봉": (r.get("entry_check") or {}).get("state"),
                        "사유": why, "손절폭%": round(risk_pct, 2),
                        "당일고저폭%": r.get("daily_range_pct"), "손절하한%": r.get("noise_floor_pct"),
@@ -252,7 +265,7 @@ def main():
         print(f"  {k:<16} {v['n']:>6}회 · 4시간 뒤 {avg(v['fwd4h'])} · 24시간 뒤 {avg(v['fwd24h'])}")
 
     s = summarize(all_trades)
-    print(f"\n■ '{ENTRY_DECISION}' 신호대로 매매한 결과")
+    print(f"\n■ {' / '.join(ENTRY_DECISIONS)} 신호대로 매매한 결과")
     if not s:
         print("  체결된 거래 없음. 기간(--days)이나 종목 수를 늘려 보세요.")
         return

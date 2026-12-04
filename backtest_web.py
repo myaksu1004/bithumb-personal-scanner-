@@ -158,12 +158,12 @@ async function poll(){clearTimeout(timer);let j;try{j=await(await fetch('/backte
 function render(j){let h='';const s=j.summary;
   const bad=(j.markets||[]).filter(x=>x.error||x.skipped_bars);
   if(bad.length)h+='<div class="card"><h2>확인 필요</h2><div class="note">'+bad.map(x=>x.error?`${esc(x.market)}: ${esc(x.error)}`:`${esc(x.market)}: 분석 불가 봉 ${x.skipped_bars}개 (${esc(x.skip_reasons.join(', '))})`).join('<br>')+'</div></div>';
-  h+='<div class="card"><h2>\'B형 진입 검토\' 신호대로 매매한 결과</h2>';
+  h+='<div class="card"><h2>진입 신호대로 매매한 결과 (돌파 확인 + 눌림 지정가)</h2>';
   if(!s)h+='<div class="note">체결된 거래가 없습니다. 기간을 늘리거나 손절 하한을 꺼서 비교해 보세요.</div>';
   else{h+='<div class="grid">'+Object.entries(s).map(([k,v])=>`<div class="s"><span>${esc(k)}</span><b class="${/^(수익률 합계|평균 수익률|평균 R|R 합계)/.test(k)?cls(v):''}">${v==null?'-':v}</b></div>`).join('')+'</div>';
     h+='<div class="note">청산 사유: '+Object.entries(j.exits).map(([k,v])=>`${esc(k)} ${v}건`).join(' · ')+(s['거래 수']<30?'<br><span class="warn">※ 거래 수가 30건 미만이라 통계적으로 믿기 어렵습니다. 방향만 참고하세요.</span>':'')+'</div>'}
   h+='</div><div class="card"><h2>판정별 빈도와 이후 평균 등락률</h2><div class="scroll"><table><tr><th>판정</th><th>횟수</th><th>4시간 뒤</th><th>24시간 뒤</th></tr>'+(j.decisions||[]).map(row).join('')+'</table></div><div class="note">\'B형 진입 검토\'의 이후 등락률이 다른 판정보다 높아야 판정에 구분력이 있는 것입니다.</div></div>';
-  if((j.trades||[]).length)h+='<div class="card"><h2>거래 내역 ('+j.trades.length+'건)</h2><div class="scroll"><table><tr><th>종목</th><th>진입</th><th>사유</th><th>수익률</th><th>R</th><th>손절폭</th><th>당일폭</th><th>비중</th><th>이월</th><th>5단계</th></tr>'+j.trades.map(t=>`<tr><td>${esc(t['종목'])}</td><td>${esc(t['진입시각']).slice(5)}</td><td>${esc(t['사유'])}</td><td class="${cls(t['수익률%'])}">${sign(t['수익률%'])}</td><td>${t['R']}</td><td>${t['손절폭%']}%</td><td>${t['당일고저폭%']}%</td><td>${num(t['비중배수'])}</td><td>${t['목표이월']==null?'-':t['목표이월']}</td><td>${t['5단계통과']}</td></tr>`).join('')+'</table></div></div>';
+  if((j.trades||[]).length)h+='<div class="card"><h2>거래 내역 ('+j.trades.length+'건)</h2><div class="scroll"><table><tr><th>종목</th><th>판정</th><th>진입</th><th>사유</th><th>수익률</th><th>R</th><th>손절폭</th><th>당일폭</th><th>비중</th><th>이월</th><th>5단계</th></tr>'+j.trades.map(t=>`<tr><td>${esc(t['종목'])}</td><td>${esc(t['판정']||'').replace('B형 ','')}</td><td>${esc(t['진입시각']).slice(5)}</td><td>${esc(t['사유'])}</td><td class="${cls(t['수익률%'])}">${sign(t['수익률%'])}</td><td>${t['R']}</td><td>${t['손절폭%']}%</td><td>${t['당일고저폭%']}%</td><td>${num(t['비중배수'])}</td><td>${t['목표이월']==null?'-':t['목표이월']}</td><td>${t['5단계통과']}</td></tr>`).join('')+'</table></div></div>';
   $('#out').innerHTML=h}
 poll();
 </script></body></html>'''
