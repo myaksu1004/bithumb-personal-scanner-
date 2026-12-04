@@ -392,11 +392,15 @@ def forbidden_flags(c4, c15, t, cloud4, wick_hits):
     return out
 
 # ───────────────────────── 진입 계획 ─────────────────────────
-def carry_target(levels, entry, stop):
-    """1차 목표가 바로 위 저항이라 R이 0.5 미만으로 나오던 문제를 이월로 해결(11/25 PROS, 11/26 BABY)."""
+def carry_target(levels, entry, stop, max_dist_pct=None):
+    """1차 목표가 바로 위 저항이라 R이 0.5 미만으로 나오던 문제를 이월로 해결(11/25 PROS, 11/26 BABY).
+    단 이월에는 거리 상한이 있어야 한다 — 상한이 없으면 반대 방향으로 틀린다(12/04 O: 1차 목표 +51%, 9.41R).
+    '1차 목표'는 하루 안에 닿을 자리를 말하지, 멀리 있는 전고점을 말하는 게 아니다."""
     tg = CFG['targets']; up = sorted(x for x in levels if x > entry * 1.002)
+    if max_dist_pct:
+        up = [x for x in up if (x - entry) / entry * 100 <= max_dist_pct]
     risk = entry - stop
-    if risk <= 0 or not up: return (up[0] if up else None), 0, False
+    if risk <= 0 or not up: return None, None, False
     for i, x in enumerate(up[:tg['carry_max_steps']]):
         if (x - entry) / risk >= tg['min_rr']:
             return x, i, True
@@ -452,6 +456,8 @@ def make_plans(c4, c15, struct, book, nodes, trig_state=None):
             'ATR 기준': (atrv / now * 100) * cr['min_stop_atr_mult'],
             f"당일 고저폭 {drange:.2f}%의 {cr['min_stop_daily_range_ratio']:g}배": drange * cr['min_stop_daily_range_ratio']}
     noise_src = max(comp, key=comp.get); noise = comp[noise_src]
+    tg = CFG['targets']
+    max_dist = min(tg['max_target_distance_pct'], drange * tg['max_target_range_mult'])
 
     res = merge_levels([v for _, v in confirmed_pivots(c15, 'high', lookback=100)]
                        + [v for _, v in confirmed_pivots(c4, 'high', lookback=60)]
@@ -474,8 +480,8 @@ def make_plans(c4, c15, struct, book, nodes, trig_state=None):
         base = nearest_below(sup, entry)
         stop, pct, ok, size = stop_from_support(entry, base, atrv, noise)
         if stop is None: continue
-        t1, carried, met = carry_target(res, entry, stop)
-        higher = [x for x in res if t1 and x > t1 * 1.005]
+        t1, carried, met = carry_target(res, entry, stop, max_dist)
+        higher = [x for x in res if t1 and t1 * 1.005 < x <= entry * (1 + max_dist * 2 / 100)]
         plans[kind] = {'entry': entry, 'stop': stop, 'stop_pct': round(pct, 2),
                        'stop_eligible': ok, 'stop_too_tight': pct < noise, 'size_factor': size,
                        'support': base, 'target1': t1, 'target2': (min(higher) if higher else None),
@@ -488,7 +494,8 @@ def make_plans(c4, c15, struct, book, nodes, trig_state=None):
                              ('돌파 확인선' if gap <= ce['max_trigger_distance_pct'] else '돌파선 원거리'))
         out['trigger'] = trigger; out['trigger_gap_pct'] = round(gap, 2)
         out['noise_floor_pct'] = round(noise, 2); out['daily_range_pct'] = round(drange, 2)
-        out['noise_source'] = noise_src
+        out['noise_source'] = noise_src; out['max_target_dist_pct'] = round(max_dist, 2)
+        out['target_dist_pct'] = round((out['target1'] - out['entry']) / out['entry'] * 100, 2) if out.get('target1') else None
         out['wall_shift'] = moved
         rec = out['entry'] + (out['entry'] - out['stop']) * CFG['exit']['recover_r']
         out['recover'] = rec if not out.get('target1') or rec < out['target1'] else None
@@ -569,7 +576,9 @@ def journal_block(r):
         f"호가: 잔량비 {r['flow']['ratio']:.2f}배 · ±1% 잔량 {('%.1f배' % liq) if liq else '미측정'}"
         + (f" · {r['flow']['notes']}" if r['flow'].get('notes') else ""),
         "체결강도: ____% (호가창 실측값을 직접 적을 것 — 탐색기는 산정하지 않음)",
-        f"지지·저항: 지지 {fmt_px(p.get('support'))} / 저항 {fmt_px(p.get('target1'))} · {fmt_px(p.get('target2'))}",
+        f"지지·저항: 지지 {fmt_px(p.get('support'))} / 저항 {fmt_px(p.get('target1'))}"
+        + (f" (진입가 +{p['target_dist_pct']:.2f}%, 상한 {p.get('max_target_dist_pct','-')}%)" if p.get('target_dist_pct') is not None else "")
+        + f" · 2차 {fmt_px(p.get('target2'))}",
         f"손절폭 점검: {p.get('stop_pct','-')}% / 당일 고저폭 {r.get('daily_range_pct','-')}% "
         f"(하한 {p.get('noise_floor_pct','-')}% · {p.get('noise_source','-')}) → {'성립' if p.get('stop_eligible') else '성립 안 함'}"
         + (f" · 비중 {p['size_factor']*100:.0f}%로 축소" if p.get('size_factor', 1) < 1 else ""),
@@ -626,7 +635,9 @@ def score_all(t, c4, c15, cd, now_dt=None, book=None, btc=None):
     if bk.get('ladder'):
         notes.append(f"매수 사다리 {bk['ladder']['levels']}단({bk['ladder']['share']*100:.0f}%)")
         warn.append(f"매수잔량의 {bk['ladder']['share']*100:.0f}%가 사다리(봇) 주문 — 지지로 보지 않는다")
-    if mult is not None and mult < lq['depth_multiple_ok']:
+    if mult is not None and mult <= 0:
+        warn.append(f'현재가 ±{lq["depth_pct"]:.0f}% 안에 호가가 없다 — 한 호가 간격이 1%보다 넓다. 시장가로 사면 그만큼 밀린다')
+    elif mult is not None and mult < lq['depth_multiple_ok']:
         warn.append(f'±{lq["depth_pct"]:.0f}% 잔량이 1회 진입금액의 {mult:.1f}배 — 물량 줄일 것(기준 {lq["depth_multiple_ok"]}배)')
     if bk.get('ratio', 1.0) < 0.75:
         warn.append(f"매도잔량 우세 {1/bk['ratio']:.2f}배")
@@ -664,6 +675,10 @@ def score_all(t, c4, c15, cd, now_dt=None, book=None, btc=None):
         decision, summary = 'B형 관찰', '저점 상승은 확인. 미달 단계: ' + ', '.join(miss)
     elif not plan or not plan.get('stop_eligible'):
         decision, summary = '손절 거리 부족', '구조는 유효하지만 규칙에서 나온 손절이 성립하지 않는다.'
+    elif not plan.get('target1'):
+        decision, summary = '구조상 먹을 게 적음', (
+            f"진입가 +{plan.get('max_target_dist_pct', 0):.1f}% 안에 근거 있는 저항이 없다. "
+            f"더 멀리 있는 전고점을 1차 목표로 끌어오지 않는다 — 그건 1차 목표가 아니다.")
     elif not plan.get('rr_met'):
         decision, summary = '구조상 먹을 게 적음', f"저항까지 R이 {CFG['targets']['min_rr']} 미만. 숫자를 지어내지 않고 넘긴다."
     elif price_moved:
@@ -674,7 +689,7 @@ def score_all(t, c4, c15, cd, now_dt=None, book=None, btc=None):
         decision, summary = 'B형 진입봉 대기', f"5단계 통과. {trig['detail']}"
 
     if decision not in ('B형 진입 검토',) and trigger:
-        summary += f" 재판단 시점: {fmt_px(trigger)} 위로 몸통 마감 + 거래량 {CFG['entry_trigger']['volume_mult']:.1f}배."
+        summary += f" · 재판단 시점: {fmt_px(trigger)} 위로 몸통 마감 + 거래량 {CFG['entry_trigger']['volume_mult']:.1f}배."
 
     alerts = {'up': trigger, 'down': (plan.get('stop') or struct.get('support'))}
     r = {'market': t['market'].replace('KRW-', ''), 'price': live, 'basis_price': now,
@@ -728,7 +743,7 @@ header{background:#fff;padding:18px 16px;border-bottom:1px solid var(--line)}h1{
 .stages div{display:flex;gap:7px;padding:3px 0;border-top:1px solid #f2f4f7}.stages div:first-child{border-top:0}
 .st{flex:none;font-weight:800;width:17px}.ok{color:var(--good)}.no{color:var(--bad)}.na{color:var(--sub)}
 .sname{flex:none;font-weight:700;width:118px}.snote{color:var(--sub)}
-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:11px}
+table{width:100%;border-collapse:collapse;font-size:12px;margin-top:11px}table.muted{opacity:.45}
 th,td{padding:7px 4px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 th:first-child,td:first-child{text-align:left}th{color:var(--sub);font-weight:600}
 .trig{margin-top:10px;font-size:12px;background:#f0f6ff;border-radius:10px;padding:9px;color:var(--blue);line-height:1.55;font-weight:600}
@@ -770,9 +785,9 @@ async function scan(){const s=document.querySelector('#status');s.textContent='B
  <div class="decision">${esc(x.summary)}</div>
  <div class="stages">${x.stages.map(st=>`<div>${mark(st.ok)}<span class="sname">${esc(st.name)}</span><span class="snote">${esc(st.note)}</span></div>`).join('')}</div>
  <div class="trig">🎯 진입봉 3조건: ${esc(x.entry_check.state)} — ${esc(x.entry_check.detail)}</div>
- <table><tr><th>진입안</th><th>진입</th><th>손절</th><th>1차 목표</th><th>R:R</th></tr>
+ <table class="${x.decision_class==='bad'?'muted':''}"><tr><th>진입안</th><th>진입</th><th>손절</th><th>1차 목표</th><th>R:R</th></tr>
  ${planRow('돌파',x.plan)}${planRow('눌림',x.pullback)}</table>
- <div class="meta">손절폭 ${x.plan&&x.plan.stop_pct!=null?x.plan.stop_pct.toFixed(2):'-'}% / 당일 고저폭 ${x.daily_range_pct.toFixed(2)}% · 하한 ${x.noise_floor_pct.toFixed(2)}% → <b>${x.plan&&x.plan.stop_eligible?'성립':'성립 안 함'}</b>
+ <div class="meta">1차 목표까지 ${x.plan&&x.plan.target_dist_pct!=null?'+'+x.plan.target_dist_pct.toFixed(2)+'%':'-'} (상한 ${x.plan&&x.plan.max_target_dist_pct!=null?x.plan.max_target_dist_pct.toFixed(1)+'%':'-'}) · 손절폭 ${x.plan&&x.plan.stop_pct!=null?x.plan.stop_pct.toFixed(2):'-'}% / 당일 고저폭 ${x.daily_range_pct.toFixed(2)}% · 하한 ${x.noise_floor_pct.toFixed(2)}% → <b>${x.plan&&x.plan.stop_eligible?'성립':'성립 안 함'}</b>
  ${x.plan&&x.plan.size_factor<1?' · <b>비중 '+(x.plan.size_factor*100).toFixed(0)+'%</b>':''}${x.plan&&x.plan.stop_source?' · 손절 근거 '+esc(x.plan.stop_source):''}${x.plan&&x.plan.recover?' · 원금회수 '+px(x.plan.recover):''}<br>
  호가 잔량비 ${x.flow.ratio.toFixed(2)}배 · ±1% 잔량 ${x.flow.depth_multiple==null?'미측정':x.flow.depth_multiple.toFixed(1)+'배(1회 진입금액 대비)'}${x.flow.notes?' · '+esc(x.flow.notes):''}</div>
  ${x.flags.forbidden.length?`<div class="fl"><span class="bad">⛔ 진입 금지: ${x.flags.forbidden.map(esc).join(' · ')}</span></div>`:''}
