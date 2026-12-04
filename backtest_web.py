@@ -58,16 +58,18 @@ def _work(markets, days, args, ratio):
             why[t["사유"]] = why.get(t["사유"], 0) + 1
         def q(a, p):
             a = sorted(a); return round(a[min(len(a) - 1, int(len(a) * p))], 2) if a else None
-        rr = all_diag['rr']
+        rr = all_diag['rr']; rv = all_diag['rr_valid']; base = rv or rr
         diag = None
         if rr:
             diag = {'n': len(rr), 'p50': q(rr, .5), 'p75': q(rr, .75), 'p90': q(rr, .9),
-                    'max': round(max(rr), 2),
+                    'max': round(max(rr), 2), 'vn': len(rv),
+                    'vp50': q(rv, .5), 'vp75': q(rv, .75), 'vp90': q(rv, .9),
+                    'why': sorted(all_diag['why'].items(), key=lambda x: -x[1]),
                     'stop': [q(all_diag['stop_pct'], x) for x in (.25, .5, .75)],
                     'floor': [q(all_diag['floor_pct'], x) for x in (.25, .5, .75)],
                     'target': [q(all_diag['target_pct'], x) for x in (.25, .5, .75)],
                     'range': [q(all_diag['range_pct'], x) for x in (.25, .5, .75)],
-                    'pass': [{'th': t, 'n': sum(1 for x in rr if x >= t)} for t in (1.0, 1.2, 1.3, 1.5, 2.0)],
+                    'pass': [{'th': t, 'n': sum(1 for x in base if x >= t), 'd': len(base)} for t in (1.0, 1.2, 1.3, 1.5, 2.0)],
                     'cur': sc.CFG['targets']['min_rr']}
         JOB.update(state="done", current=None, finished=time.time(), diag=diag,
                    summary=bt.summarize(all_trades), exits=why,
@@ -181,11 +183,14 @@ function render(j){let h='';const s=j.summary;
   h+='</div>';
   const d=j.diag;
   if(d){h+='<div class="card"><h2>진단 — 5단계·손절 통과 봉에서 가능했던 최대 R</h2>'
+   +`<div class="note">아래 윗줄은 손절 성립 여부를 무시한 값, <b>★줄이 실제로 쓸 수 있는 R</b>입니다.</div>`
    +`<div class="grid"><div class="s"><span>표본</span><b>${d.n}건</b></div><div class="s"><span>중앙값</span><b>${d.p50}R</b></div><div class="s"><span>75%</span><b>${d.p75}R</b></div><div class="s"><span>90%</span><b>${d.p90}R</b></div></div>`
+   +(d.vn?`<div class="grid" style="margin-top:6px"><div class="s"><span>★손절 성립 표본</span><b>${d.vn}건</b></div><div class="s"><span>★중앙값</span><b>${d.vp50}R</b></div><div class="s"><span>★75%</span><b>${d.vp75}R</b></div><div class="s"><span>★90%</span><b>${d.vp90}R</b></div></div>`:'<div class="note"><b>손절이 성립하는 진입안이 한 건도 없었습니다.</b></div>')
+   +'<div class="scroll"><table><tr><th>진입안이 떨어진 이유</th><th>건수</th></tr>'+d.why.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v}건</td></tr>`).join('')+'</table></div>'
    +'<div class="scroll"><table><tr><th>항목</th><th>25%</th><th>중앙값</th><th>75%</th></tr>'
    +[['손절폭',d.stop],['손절 하한',d.floor],['1차 목표 거리',d.target],['당일 고저폭',d.range]].map(([k,v])=>`<tr><td>${k}</td><td>${v[0]}%</td><td>${v[1]}%</td><td>${v[2]}%</td></tr>`).join('')
    +'</table></div><div class="scroll"><table><tr><th>min_rr 기준</th><th>통과 봉</th><th>비율</th></tr>'
-   +d.pass.map(p=>`<tr${p.th===d.cur?' style="font-weight:800;background:#fffaeb"':''}><td>${p.th}${p.th===d.cur?' ← 현재':''}</td><td>${p.n}건</td><td>${(100*p.n/d.n).toFixed(1)}%</td></tr>`).join('')
+   +d.pass.map(p=>`<tr${p.th===d.cur?' style="font-weight:800;background:#fffaeb"':''}><td>${p.th}${p.th===d.cur?' ← 현재':''}</td><td>${p.n}건</td><td>${(100*p.n/p.d).toFixed(1)}%</td></tr>`).join('')
    +'</table></div><div class="note">중앙값이 현재 기준보다 한참 낮으면 그 문턱은 구조적으로 통과할 수 없는 값입니다. 손절폭과 당일 고저폭의 비율도 같이 보세요.</div></div>'}
   h+='<div class="card"><h2>판정별 빈도와 이후 평균 등락률</h2><div class="scroll"><table><tr><th>판정</th><th>횟수</th><th>4시간 뒤</th><th>24시간 뒤</th></tr>'+(j.decisions||[]).map(row).join('')+'</table></div><div class="note">\'B형 진입 검토\'의 이후 등락률이 다른 판정보다 높아야 판정에 구분력이 있는 것입니다.</div></div>';
   if((j.trades||[]).length)h+='<div class="card"><h2>거래 내역 ('+j.trades.length+'건)</h2><div class="scroll"><table><tr><th>종목</th><th>판정</th><th>진입</th><th>사유</th><th>수익률</th><th>R</th><th>손절폭</th><th>당일폭</th><th>비중</th><th>이월</th><th>5단계</th></tr>'+j.trades.map(t=>`<tr><td>${esc(t['종목'])}</td><td>${esc(t['판정']||'').replace('B형 ','')}</td><td>${esc(t['진입시각']).slice(5)}</td><td>${esc(t['사유'])}</td><td class="${cls(t['수익률%'])}">${sign(t['수익률%'])}</td><td>${t['R']}</td><td>${t['손절폭%']}%</td><td>${t['당일고저폭%']}%</td><td>${num(t['비중배수'])}</td><td>${t['목표이월']==null?'-':t['목표이월']}</td><td>${t['5단계통과']}</td></tr>`).join('')+'</table></div></div>';

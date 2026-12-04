@@ -105,7 +105,8 @@ def run_market(market, days, args):
     trades, decisions, errors = [], {}, {}
     # 진단: 5단계와 손절을 통과한 봉에서 '그 자리에서 얻을 수 있었던 최대 R'을 모은다.
     # 진입 신호가 0건일 때 어느 기준이 막고 있는지는 이 분포가 말해 준다.
-    diag = {'rr': [], 'stop_pct': [], 'range_pct': [], 'target_pct': [], 'floor_pct': []}
+    diag = {'rr': [], 'stop_pct': [], 'range_pct': [], 'target_pct': [], 'floor_pct': [],
+            'rr_valid': [], 'why': {}}   # rr_valid: 손절이 성립하는 안에서만 잰 R
     REACHED = ('B형 진입 검토', 'B형 지정가 대기', 'B형 진입봉 대기', '구조상 먹을 게 적음', '기준가 낡음')
     turn = sc.vals(c15, "candle_acc_trade_price")
     i = max(160, len(c15) - days * 96)
@@ -131,15 +132,31 @@ def run_market(market, days, args):
         for key, ahead in (("fwd4h", 16), ("fwd24h", 96)):
             if i + ahead < len(c15):
                 d[key].append((sc.f(c15[i + ahead]["trade_price"]) - close) / close * 100)
-        if r["decision"] in REACHED:
+        if r["decision"] in REACHED or r["decision"] == "손절 거리 부족":
             cands = [p for p in (r.get("plan"), r.get("pullback")) if p and p.get("rr") is not None]
             if cands:
                 best = max(cands, key=lambda p: p["rr"])
                 diag['rr'].append(best["rr"])
                 diag['stop_pct'].append(best.get("stop_pct"))
                 diag['target_pct'].append(best.get("target_dist_pct"))
+            ok_c = [p for p in cands if p.get("stop_eligible")]
+            if ok_c:
+                diag['rr_valid'].append(max(p["rr"] for p in ok_c))
             diag['range_pct'].append(r.get("daily_range_pct"))
             diag['floor_pct'].append(r.get("noise_floor_pct"))
+            # 두 진입안이 각각 어디서 떨어졌는지 건수로 센다
+            for nm, p in (("돌파", r.get("plan")), ("눌림", r.get("pullback"))):
+                if not p:
+                    key = f"{nm}: 자리 없음"
+                elif not p.get("stop_eligible"):
+                    key = f"{nm}: 손절 하한 미달"
+                elif p.get("target1") is None:
+                    key = f"{nm}: 상한 안에 저항 없음"
+                elif not p.get("rr_met"):
+                    key = f"{nm}: R 미달"
+                else:
+                    key = f"{nm}: 통과"
+                diag['why'][key] = diag['why'].get(key, 0) + 1
         if r["decision"] not in ENTRY_DECISIONS:
             i += 1
             continue
@@ -258,7 +275,8 @@ def main():
     print(f"[{sc.EXCHANGE}] v5.4 · {len(markets)}개 종목 · 최근 {args.days}일 · 편도 수수료 {args.fee}% · {mode}")
     print(f"  손절 하한: {floor}")
     all_trades, all_dec = [], {}
-    all_diag = {'rr': [], 'stop_pct': [], 'range_pct': [], 'target_pct': [], 'floor_pct': []}
+    all_diag = {'rr': [], 'stop_pct': [], 'range_pct': [], 'target_pct': [], 'floor_pct': [],
+                'rr_valid': [], 'why': {}}
     for m in markets:
         t0 = time.time()
         try:
@@ -271,7 +289,10 @@ def main():
             a = all_dec.setdefault(k, {"n": 0, "fwd4h": [], "fwd24h": []})
             a["n"] += v["n"]; a["fwd4h"] += v["fwd4h"]; a["fwd24h"] += v["fwd24h"]
         for k in all_diag:
-            all_diag[k] += [x for x in dg[k] if x is not None]
+            if k == 'why':
+                for kk, vv in dg['why'].items(): all_diag['why'][kk] = all_diag['why'].get(kk, 0) + vv
+            else:
+                all_diag[k] += [x for x in dg[k] if x is not None]
         note = f" · 분석 불가 봉 {sum(errors.values())}개({', '.join(errors)})" if errors else ""
         print(f"  {m}: 거래 {len(trades)}건 · {time.time() - t0:.0f}초{note}")
 
@@ -284,16 +305,21 @@ def main():
         print("\n■ 진단 — 5단계·손절을 통과한 봉에서 '그 자리에서 가능했던 최대 R'")
         def pct(a, q):
             a = sorted(a); return a[min(len(a) - 1, int(len(a) * q))]
-        rr = all_diag['rr']
-        print(f"  표본 {len(rr)}건 · 중앙값 {pct(rr,.5):.2f}R · 75% {pct(rr,.75):.2f}R · 90% {pct(rr,.9):.2f}R · 최대 {max(rr):.2f}R")
+        rr = all_diag['rr']; rv = all_diag['rr_valid']
+        print(f"  (손절 성립 무시) 표본 {len(rr)}건 · 중앙값 {pct(rr,.5):.2f}R · 75% {pct(rr,.75):.2f}R · 90% {pct(rr,.9):.2f}R")
+        if rv:
+            print(f"  ★손절이 성립하는 안만  표본 {len(rv)}건 · 중앙값 {pct(rv,.5):.2f}R · 75% {pct(rv,.75):.2f}R · 90% {pct(rv,.9):.2f}R")
+        for k, v in sorted(all_diag['why'].items(), key=lambda x: -x[1]):
+            print(f"    {k:<22} {v}건")
         for name, key, unit in (("손절폭", 'stop_pct', '%'), ("손절 하한", 'floor_pct', '%'),
                                 ("1차 목표 거리", 'target_pct', '%'), ("당일 고저폭", 'range_pct', '%')):
             a = all_diag[key]
             if a: print(f"  {name:<10} 중앙값 {pct(a,.5):.2f}{unit} · 25% {pct(a,.25):.2f}{unit} · 75% {pct(a,.75):.2f}{unit}")
         cur = sc.CFG['targets']['min_rr']
+        base = rv or rr
         for th in (1.0, 1.2, 1.3, 1.5, 2.0):
-            n = sum(1 for x in rr if x >= th)
-            print(f"  min_rr {th}: {n}건 통과 ({100*n/len(rr):.1f}%)" + ("  ← 현재 설정" if abs(th - cur) < 1e-9 else ""))
+            n = sum(1 for x in base if x >= th)
+            print(f"  min_rr {th}: {n}건 통과 ({100*n/len(base):.1f}%)" + ("  ← 현재 설정" if abs(th - cur) < 1e-9 else ""))
 
     s = summarize(all_trades)
     print(f"\n■ {' / '.join(ENTRY_DECISIONS)} 신호대로 매매한 결과")
