@@ -12,7 +12,7 @@ app.py 맨 아래(if __name__ 위)에 두 줄이 있어야 한다:
     from backtest_web import bp as backtest_bp
     app.register_blueprint(backtest_bp)
 """
-import threading, time
+import re, threading, time
 from types import SimpleNamespace
 
 from flask import Blueprint, jsonify, request
@@ -42,7 +42,10 @@ def _work(markets, days, args, ratio):
             try:
                 trades, dec, errors, dg = bt.run_market(m, days, args)
             except Exception as e:
-                per.append({"market": JOB["current"], "error": f"{type(e).__name__}: {str(e)[:120]}"})
+                msg = f"{type(e).__name__}: {str(e)[:120]}"
+                if isinstance(e, TypeError):
+                    msg = "거래소에 없는 종목 이름입니다. 티커를 확인해 주세요."
+                per.append({"market": JOB["current"], "error": msg})
                 JOB["markets"] = list(per)
                 continue
             all_trades += trades
@@ -89,9 +92,10 @@ def _work(markets, days, args, ratio):
 
 @bp.get("/backtest/start")
 def start():
-    raw = request.args.get("markets", "").replace(" ", ",")
+    # 쉼표·마침표·빈칸·슬래시 아무거나 구분자로 받는다 (아이패드 자동완성이 쉼표를 마침표로 바꾸는 경우가 있다)
+    raw = request.args.get("markets", "")
     markets = []
-    for m in raw.split(","):
+    for m in re.split(r"[,.\s;/|]+", raw):
         m = m.strip().upper().replace("KRW-", "")
         if m and "KRW-" + m not in markets:
             markets.append("KRW-" + m)
