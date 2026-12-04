@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from flask import Blueprint, jsonify, request
 
 bp = Blueprint("backtest_web", __name__)
-MAX_MARKETS, MAX_DAYS = 5, 30
+MAX_MARKETS, MAX_DAYS = 5, 90
 JOB_LOCK = threading.Lock()
 JOB = {"state": "idle"}          # idle | running | done | error
 
@@ -156,14 +156,14 @@ table{width:100%;border-collapse:collapse;font-size:12px}th,td{padding:7px 4px;b
 </style></head><body><header><h1>🧪 탐색기 백테스트 v5.4</h1>
 <div class="sub">과거 15분봉마다 탐색기 판정을 다시 돌려, 'B형 진입 검토'대로 매매했다면 어땠는지 계산합니다. · <a href="/">탐색기로 돌아가기</a></div></header><main>
 <div class="card"><label for="m">종목 (쉼표로 구분, 최대 5개)</label><input id="m" value="ELSA, PROS, STABLE, WLD" autocapitalize="characters" autocomplete="off">
-<div class="two"><div><label for="d">검증 기간</label><select id="d"><option value="7">최근 7일</option><option value="14" selected>최근 14일</option><option value="30">최근 30일</option></select></div>
+<div class="two"><div><label for="d">검증 기간</label><select id="d"><option value="7">최근 7일</option><option value="14">최근 14일</option><option value="30" selected>최근 30일</option><option value="60">최근 60일</option><option value="90">최근 90일 (장세 섞임)</option></select></div>
 <div><label for="f">편도 수수료 %</label><input id="f" type="number" step="0.01" min="0" max="1" value="0.04"></div></div>
 <label for="ratio">당일 고저폭 손절 하한 (v5.4 핵심 수정)</label>
 <select id="ratio"><option value="0.5" selected>당일 고저폭 × 0.5 (기본)</option><option value="0.35">× 0.35 (완화)</option><option value="0.25">× 0.25</option><option value="0">끔 — 비교군</option></select>
 <div class="note">값을 바꿔 두세 번 돌리면 "거래 수가 얼마나 줄고 평균 R이 얼마나 올라가는지"가 숫자로 나옵니다. 그 표가 이번 수정의 검증입니다.</div>
 <label class="chk"><input type="checkbox" id="partial" checked><span><b>원금 회수(1R) 분할 익절</b><br>끄면 1차 목표 전량 청산으로 계산합니다.</span></label>
 <button class="btn" id="go">▶ 백테스트 시작</button></div>
-<div id="status">종목당 수십 초~몇 분 걸립니다. 진행 중에는 이 화면을 열어 두세요.</div><div id="out"></div>
+<div id="status">종목당 수십 초~몇 분 걸립니다(90일은 5분 안팎). 진행 중에는 이 화면을 열어 두세요.</div><div id="out"></div>
 <div class="note">실시간과 다른 점: 호가 데이터가 과거에 없어 유동성 배수·사다리·매도벽은 중립 처리, BTC 한 줄 필터 미적용, 같은 봉에서 손절과 목표가 모두 닿으면 손절 처리, 수수료 외 슬리피지 미반영. 과거 결과는 미래 수익을 보장하지 않습니다.</div></main>
 <script>
 const $=q=>document.querySelector(q),esc=t=>String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;');
