@@ -40,7 +40,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(HERE, "strategy_config.json"), "r", encoding="utf-8") as f:
     CFG = json.load(f)
 
-VERSION = "v5.4.0"
+VERSION = "v5.4.3"
 KST = ZoneInfo("Asia/Seoul")
 
 # ───────────────────────── 거래소 API ─────────────────────────
@@ -463,8 +463,13 @@ def make_plans(c4, c15, struct, book, nodes, trig_state=None):
                        + [v for _, v in confirmed_pivots(c4, 'high', lookback=60)]
                        + [x for x in nodes if x > now], now)
     sup = merge_levels([v for _, v in confirmed_pivots(c15, 'low', lookback=80)]
-                       + [x for x in nodes if x < now]
-                       + ([struct['support']] if struct.get('support') else []), now)
+                       + [x for x in nodes if x < now], now)
+    # 규칙에서 나온 손절 근거는 병합에 맡기지 않는다 — merge_levels는 가까운 값들을 평균내며
+    # 위로 끌어올려서, 4H 상승 저점처럼 멀리 있는 진짜 지지를 목록에서 지워버린다.
+    for must in (struct.get('support'), ma(closes(c15), 60)):
+        if must and must < now and all(abs(must - x) / now * 100 > 0.2 for x in sup):
+            sup.append(must)
+    sup.sort()
 
     # 돌파선: 현재가 위 가장 가까운 확정 스윙 고점, 없으면 최근 20봉 고점
     above = [v for _, v in confirmed_pivots(c15, 'high', lookback=ce['pivot_lookback_15m']) if v > now]
@@ -477,8 +482,18 @@ def make_plans(c4, c15, struct, book, nodes, trig_state=None):
     if pb and pb >= now: pb = None          # 눌림 자리는 현재가 아래에만 있다
     for kind, entry in (('돌파', trigger if trigger and trigger > now else now), ('눌림', pb)):
         if not entry or entry <= 0: continue
-        base = nearest_below(sup, entry)
-        stop, pct, ok, size = stop_from_support(entry, base, atrv, noise)
+        # 가장 가까운 지지가 노이즈 하한에 못 미치면, 더 아래에 있는 '규칙에서 나온' 지지까지 내려가 본다.
+        # 손절을 지어내는 게 아니라 실제 구조 지지 중 하한을 넘는 첫 자리를 고르는 것이다.
+        below = sorted([x for x in sup if x < entry], reverse=True)
+        base = stop = pct = None; ok = False; size = 1.0
+        for cand in below:
+            st, pc, okk, sz = stop_from_support(entry, cand, atrv, noise)
+            if st is None: continue
+            if base is None or okk:
+                base, stop, pct, ok, size = cand, st, pc, okk, sz
+            if okk: break
+        if stop is None:
+            stop, pct, ok, size = stop_from_support(entry, None, atrv, noise)
         if stop is None: continue
         t1, carried, met = carry_target(res, entry, stop, max_dist)
         higher = [x for x in res if t1 and t1 * 1.005 < x <= entry * (1 + max_dist * 2 / 100)]
