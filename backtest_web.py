@@ -33,7 +33,8 @@ def _work(markets, days, args, ratio):
     saved = sc.CFG["risk"]["min_stop_daily_range_ratio"]
     sc.CFG["risk"]["min_stop_daily_range_ratio"] = ratio
     all_trades, all_dec, per = [], {}, []
-    all_diag = {'rr': [], 'stop_pct': [], 'range_pct': [], 'target_pct': [], 'floor_pct': []}
+    all_diag = {'rr': [], 'stop_pct': [], 'range_pct': [], 'target_pct': [], 'floor_pct': [],
+                'rr_valid': [], 'why': {}}
     try:
         for m in markets:
             JOB["current"] = m.replace("KRW-", "")
@@ -46,7 +47,11 @@ def _work(markets, days, args, ratio):
                 continue
             all_trades += trades
             for k in all_diag:
-                all_diag[k] += [x for x in dg[k] if x is not None]
+                if k == 'why':
+                    for kk, vv in dg['why'].items():
+                        all_diag['why'][kk] = all_diag['why'].get(kk, 0) + vv
+                else:
+                    all_diag[k] += [x for x in dg[k] if x is not None]
             for k, v in dec.items():
                 a = all_dec.setdefault(k, {"n": 0, "fwd4h": [], "fwd24h": []})
                 a["n"] += v["n"]; a["fwd4h"] += v["fwd4h"]; a["fwd24h"] += v["fwd24h"]
