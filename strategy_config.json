@@ -60,14 +60,14 @@
     "lookback_bars": 5
   },
   "risk": {
-    "_설명": "min_stop_daily_range_ratio가 v5.4의 핵심 수정. 손절폭이 당일 고저폭의 절반 안쪽이면 ATR 기준을 통과해도 무작위 흔들림에 꺼진다(11/24 CAP, 11/25 PROS, 11/27 ELSA 3연속).",
+    "_설명": "손절 하한 = max(min_stop_pct, ATR × min_stop_atr_mult, 당일 고저폭 × min_stop_daily_range_ratio).\nmin_stop_daily_range_ratio는 2026-12-04 백테스트로 0으로 내렸다. 근거: 0.5로 두면 손절 하한 중앙값이 9.26%인데 1차 저항은 3.34% 위라 R이 구조적으로 1을 못 넘고, 30일·90일 모두 거래가 0건이었다. 0으로 두면 ATR 기준(0.8~1.2%)이 하한이 되고, 90일 4종목에서 20거래 · 승률 60% · 평균 R +0.18 · 손익비 1.47 · 합계 +8.52%가 나왔다. 손절이 노이즈에 털리는지는 앞으로 쌓이는 결과로 다시 본다 — 털리는 게 보이면 0.1~0.15부터 올려가며 비교할 것. 변동성이 큰 날은 손절을 넓히는 대신 size_factor로 비중을 줄인다(11/18).",
     "atr_period": 14,
     "max_stop_pct": 3.5,
     "min_stop_pct": 0.8,
     "stop_atr_mult": 1.1,
     "stop_buffer_atr": 0.15,
     "min_stop_atr_mult": 0.7,
-    "min_stop_daily_range_ratio": 0.5,
+    "min_stop_daily_range_ratio": 0.0,
     "daily_range_bars_15m": 96,
     "max_entry_slippage_pct": 0.5
   },
