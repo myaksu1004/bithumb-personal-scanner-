@@ -1,0 +1,129 @@
+{
+  "version": "5.4.0",
+  "_설명": "v5.4 — B형(4시간봉 저점 상승) 전용. 11/13~12/04 30일 과제에서 나온 결론만 남기고 나머지는 전부 뺐다. 여기 없는 값은 코드도 읽지 않는다.",
+
+  "scan": {
+    "_설명": "무료 서버 기준. 1차 55→40, 정밀 24→14로 줄였다. 체결 틱 수집을 없애 종목당 API 호출이 6회에서 3회로 줄었다.",
+    "ticker_top_n": 40,
+    "deep_top_n": 14,
+    "output_n": 10
+  },
+
+  "ma": {
+    "_설명": "내 차트와 같은 20/60/180으로 통일. v5.3의 MA7/14/30은 4시간봉에서 1.2일/2.3일/5일이라 호흡이 달랐다(11/18).",
+    "periods_4h": [20, 60, 180],
+    "periods_15m": [20, 60],
+    "overextension_warn_pct": 3.0,
+    "overextension_block_pct": 5.0
+  },
+
+  "structure": {
+    "_설명": "B형 5단계(11/23). 저점 상승은 확정 피벗만 센다.",
+    "pivot_left": 2,
+    "pivot_right": 2,
+    "min_higher_lows": 2,
+    "min_higher_low_pct": 0.3,
+    "support_wick_tolerance_pct": 0.3,
+    "healthy_support_margin_pct": 1.0,
+    "min_stages": 4
+  },
+
+  "turnover_trend": {
+    "_설명": "B형 5단계 ④ 거래량이 꾸준히 붙는가. 4시간봉 최근 3봉 평균 ÷ 직전 6봉 평균.",
+    "recent_bars": 3,
+    "base_bars": 6,
+    "min_ratio": 1.0
+  },
+
+  "ichimoku": {
+    "_설명": "B형 5단계 ② 가격이 구름 위인가. 양운 전환은 26봉 뒤에 오므로 가점으로만 쓴다(11/23).",
+    "tenkan": 9,
+    "kijun": 26,
+    "senkou_b": 52,
+    "shift": 26
+  },
+
+  "entry_level": {
+    "_설명": "돌파 진입가는 현재가가 아니라 몸통으로 넘어야 확인되는 선. 벽 덩어리 한가운데에 잡지 않는다(11/24 WLD 334.3).",
+    "pivot_lookback_15m": 60,
+    "trigger_buffer_pct": 0.1,
+    "max_trigger_distance_pct": 2.5,
+    "wall_cluster_share": 0.08,
+    "wall_cluster_span_pct": 2.0
+  },
+
+  "entry_trigger": {
+    "_설명": "진입봉 3조건(11/18): ①몸통 돌파 ②거래량 직전 5~10봉 평균 2배 ③다음 봉이 그 선 위 마감. 확인봉 마감에 진입, 돌파봉 추격 금지.",
+    "volume_mult": 2.0,
+    "volume_mult_min": 1.7,
+    "vol_base_bars": 10,
+    "lookback_bars": 5
+  },
+
+  "risk": {
+    "_설명": "min_stop_daily_range_ratio가 v5.4의 핵심 수정. 손절폭이 당일 고저폭의 절반 안쪽이면 ATR 기준을 통과해도 무작위 흔들림에 꺼진다(11/24 CAP, 11/25 PROS, 11/27 ELSA 3연속).",
+    "atr_period": 14,
+    "max_stop_pct": 3.5,
+    "min_stop_pct": 0.8,
+    "stop_atr_mult": 1.1,
+    "stop_buffer_atr": 0.15,
+    "min_stop_atr_mult": 0.7,
+    "min_stop_daily_range_ratio": 0.5,
+    "daily_range_bars_15m": 96,
+    "max_entry_slippage_pct": 0.5
+  },
+
+  "targets": {
+    "_설명": "1차 목표가 바로 위 저항이라 R이 0.5 미만으로 나오던 문제(11/25 PROS 0.45R, 11/26 BABY 0.10R). 기준을 넘는 저항이 나올 때까지 이월하고, 끝까지 없으면 '구조상 먹을 게 적음'으로 표시한다.",
+    "min_rr": 1.5,
+    "preferred_rr": 2.0,
+    "carry_max_steps": 4
+  },
+
+  "exit": {
+    "_설명": "원금 회수는 수량이 아니라 손절선 이동으로 한다(11/26). 1R에서 절반 익절 + 손절을 진입가로.",
+    "recover_r": 1.0,
+    "recover_portion_pct": 50
+  },
+
+  "liquidity": {
+    "_설명": "거래대금 절대금액으로 종목을 거르지 않는다 — B형은 거래대금이 적은 게 정상이다(11/30). 선별은 구조로, 거래대금은 물량 조절로만 쓴다. 1억은 선별이 아니라 사고 방지 하한선.",
+    "entry_krw": 300000,
+    "depth_pct": 1.0,
+    "depth_multiple_ok": 10,
+    "min_turnover_krw": 100000000
+  },
+
+  "orderbook": {
+    "_설명": "소수점까지 같은 수량이 여러 호가에 반복되는 사다리(봇) 주문. 11/24 O(788에 10,321개), 11/26 BABY, 11/27 STABLE에서 확인됨 — 지지로 치지 않는다.",
+    "wall_top_n": 15,
+    "near_wall_pct": 1.0,
+    "ladder_tolerance_pct": 3.0,
+    "ladder_min_levels": 4,
+    "ladder_share_warn": 0.4
+  },
+
+  "wick": {
+    "_설명": "꼬리 플래그(11/28 v5.4 과제 ④). 윗꼬리가 몸통보다 길고 거래량이 터진 봉 → 추격 금지. 같은 구간에서 반복되면 진입 금지 5형 ③.",
+    "upper_body_mult": 1.0,
+    "volume_mult": 2.0,
+    "lookback_bars": 20,
+    "repeat_min": 2
+  },
+
+  "forbidden": {
+    "_설명": "진입 금지 차트 5형(12/01). ④번은 새로 넣은 항목이라 과하게 조일 수 있다 — 30일 뒤 걸러낸 건의 결과를 보고 태그로 내릴지 정한다.",
+    "spike_pct": 20.0,
+    "spike_rvol": 2.0,
+    "spike_lookback_15m": 8,
+    "rise24_block_pct": 18.0,
+    "lower_tf_only_rebound": true
+  },
+
+  "btc": {
+    "_설명": "BTC 한 줄을 스캔 맨 앞에 둔다(11/23 0단계, 11/24). ③번 무효화 가격이 실행 기준이고 ①②는 맥락이다.",
+    "market": "KRW-BTC",
+    "corr_lookback_4h": 60,
+    "corr_high": 0.85
+  }
+}
