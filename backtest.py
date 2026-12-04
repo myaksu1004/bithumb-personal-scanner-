@@ -103,6 +103,10 @@ def run_market(market, days, args):
     t4, td = close_times(c4, 240), close_times(cd)
     slip = sc.CFG["risk"]["max_entry_slippage_pct"]
     trades, decisions, errors = [], {}, {}
+    # 진단: 5단계와 손절을 통과한 봉에서 '그 자리에서 얻을 수 있었던 최대 R'을 모은다.
+    # 진입 신호가 0건일 때 어느 기준이 막고 있는지는 이 분포가 말해 준다.
+    diag = {'rr': [], 'stop_pct': [], 'range_pct': [], 'target_pct': [], 'floor_pct': []}
+    REACHED = ('B형 진입 검토', 'B형 지정가 대기', 'B형 진입봉 대기', '구조상 먹을 게 적음', '기준가 낡음')
     turn = sc.vals(c15, "candle_acc_trade_price")
     i = max(160, len(c15) - days * 96)
     while i < len(c15) - 1:
@@ -127,6 +131,15 @@ def run_market(market, days, args):
         for key, ahead in (("fwd4h", 16), ("fwd24h", 96)):
             if i + ahead < len(c15):
                 d[key].append((sc.f(c15[i + ahead]["trade_price"]) - close) / close * 100)
+        if r["decision"] in REACHED:
+            cands = [p for p in (r.get("plan"), r.get("pullback")) if p and p.get("rr") is not None]
+            if cands:
+                best = max(cands, key=lambda p: p["rr"])
+                diag['rr'].append(best["rr"])
+                diag['stop_pct'].append(best.get("stop_pct"))
+                diag['target_pct'].append(best.get("target_dist_pct"))
+            diag['range_pct'].append(r.get("daily_range_pct"))
+            diag['floor_pct'].append(r.get("noise_floor_pct"))
         if r["decision"] not in ENTRY_DECISIONS:
             i += 1
             continue
@@ -181,7 +194,7 @@ def run_market(market, days, args):
                        "계획RR": plan.get("rr"), "5단계통과": r["stages_ok"],
                        "구름": r.get("cloud_pos"), "거래대금추이": r.get("turnover_ratio")})
         i = x + 1                                        # 보유 중에는 같은 종목 신규 진입 없음
-    return trades, decisions, errors
+    return trades, decisions, errors, diag
 
 
 def summarize(trades):
@@ -245,10 +258,11 @@ def main():
     print(f"[{sc.EXCHANGE}] v5.4 · {len(markets)}개 종목 · 최근 {args.days}일 · 편도 수수료 {args.fee}% · {mode}")
     print(f"  손절 하한: {floor}")
     all_trades, all_dec = [], {}
+    all_diag = {'rr': [], 'stop_pct': [], 'range_pct': [], 'target_pct': [], 'floor_pct': []}
     for m in markets:
         t0 = time.time()
         try:
-            trades, dec, errors = run_market(m, args.days, args)
+            trades, dec, errors, dg = run_market(m, args.days, args)
         except Exception as e:
             print(f"  {m}: 건너뜀 ({type(e).__name__}: {str(e)[:80]})")
             continue
@@ -256,6 +270,8 @@ def main():
         for k, v in dec.items():
             a = all_dec.setdefault(k, {"n": 0, "fwd4h": [], "fwd24h": []})
             a["n"] += v["n"]; a["fwd4h"] += v["fwd4h"]; a["fwd24h"] += v["fwd24h"]
+        for k in all_diag:
+            all_diag[k] += [x for x in dg[k] if x is not None]
         note = f" · 분석 불가 봉 {sum(errors.values())}개({', '.join(errors)})" if errors else ""
         print(f"  {m}: 거래 {len(trades)}건 · {time.time() - t0:.0f}초{note}")
 
@@ -263,6 +279,21 @@ def main():
     avg = lambda a: f"{sum(a) / len(a):+.2f}%" if a else "-"
     for k, v in sorted(all_dec.items(), key=lambda kv: -kv[1]["n"]):
         print(f"  {k:<16} {v['n']:>6}회 · 4시간 뒤 {avg(v['fwd4h'])} · 24시간 뒤 {avg(v['fwd24h'])}")
+
+    if all_diag['rr']:
+        print("\n■ 진단 — 5단계·손절을 통과한 봉에서 '그 자리에서 가능했던 최대 R'")
+        def pct(a, q):
+            a = sorted(a); return a[min(len(a) - 1, int(len(a) * q))]
+        rr = all_diag['rr']
+        print(f"  표본 {len(rr)}건 · 중앙값 {pct(rr,.5):.2f}R · 75% {pct(rr,.75):.2f}R · 90% {pct(rr,.9):.2f}R · 최대 {max(rr):.2f}R")
+        for name, key, unit in (("손절폭", 'stop_pct', '%'), ("손절 하한", 'floor_pct', '%'),
+                                ("1차 목표 거리", 'target_pct', '%'), ("당일 고저폭", 'range_pct', '%')):
+            a = all_diag[key]
+            if a: print(f"  {name:<10} 중앙값 {pct(a,.5):.2f}{unit} · 25% {pct(a,.25):.2f}{unit} · 75% {pct(a,.75):.2f}{unit}")
+        cur = sc.CFG['targets']['min_rr']
+        for th in (1.0, 1.2, 1.3, 1.5, 2.0):
+            n = sum(1 for x in rr if x >= th)
+            print(f"  min_rr {th}: {n}건 통과 ({100*n/len(rr):.1f}%)" + ("  ← 현재 설정" if abs(th - cur) < 1e-9 else ""))
 
     s = summarize(all_trades)
     print(f"\n■ {' / '.join(ENTRY_DECISIONS)} 신호대로 매매한 결과")
