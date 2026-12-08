@@ -40,7 +40,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(HERE, "strategy_config.json"), "r", encoding="utf-8") as f:
     CFG = json.load(f)
 
-VERSION = "v5.5.0"
+VERSION = "v5.4.0"
 KST = ZoneInfo("Asia/Seoul")
 
 # ───────────────────────── 거래소 API ─────────────────────────
@@ -426,7 +426,7 @@ def entry_trigger_check(c15, trigger):
     out['state'] = '대기'
     out['detail'] = f'{trigger:,.4f} 위로 몸통 마감 + 거래량 {need:.1f}배를 기다리는 자리'
     last = len(c15) - 1
-    for i in range(max(1, last - cf['lookback_bars'] + 1), last + 1):
+    for i in range(last, max(0, last - cf['lookback_bars']), -1):
         o, c = f(c15[i]['opening_price']), f(c15[i]['trade_price'])
         if not (c > trigger and o <= trigger): continue     # 윗꼬리만 걸친 봉은 제외
         prev = v[max(0, i - cf['vol_base_bars']):i]

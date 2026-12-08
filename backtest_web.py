@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from flask import Blueprint, jsonify, request
 
 bp = Blueprint("backtest_web", __name__)
-MAX_MARKETS, MAX_DAYS = 5, 90
+MAX_MARKETS, MAX_DAYS = 5, 180
 JOB_LOCK = threading.Lock()
 JOB = {"state": "idle"}          # idle | running | done | error
 
@@ -109,8 +109,8 @@ def start():
         return jsonify(ok=False, detail="기간·수수료 숫자를 확인해 주세요."), 400
     if not 1 <= days <= MAX_DAYS or not 0 <= fee <= 1:
         return jsonify(ok=False, detail=f"기간은 1~{MAX_DAYS}일, 수수료는 0~1% 사이로 입력해 주세요."), 400
-    try: ratio = float(request.args.get("ratio", "0.5"))
-    except ValueError: ratio = 0.5
+    try: ratio = float(request.args.get("ratio", "0"))
+    except ValueError: ratio = 0.0
     ratio = min(1.0, max(0.0, ratio))
     partial = request.args.get("partial", "1") != "0"
     with JOB_LOCK:
@@ -156,10 +156,10 @@ table{width:100%;border-collapse:collapse;font-size:12px}th,td{padding:7px 4px;b
 </style></head><body><header><h1>🧪 탐색기 백테스트 v5.4</h1>
 <div class="sub">과거 15분봉마다 탐색기 판정을 다시 돌려, 'B형 진입 검토'대로 매매했다면 어땠는지 계산합니다. · <a href="/">탐색기로 돌아가기</a></div></header><main>
 <div class="card"><label for="m">종목 (쉼표로 구분, 최대 5개)</label><input id="m" value="ELSA, PROS, STABLE, WLD" autocapitalize="characters" autocomplete="off">
-<div class="two"><div><label for="d">검증 기간</label><select id="d"><option value="7">최근 7일</option><option value="14">최근 14일</option><option value="30" selected>최근 30일</option><option value="60">최근 60일</option><option value="90">최근 90일 (장세 섞임)</option></select></div>
+<div class="two"><div><label for="d">검증 기간</label><select id="d"><option value="7">최근 7일</option><option value="14">최근 14일</option><option value="30">최근 30일</option><option value="60">최근 60일</option><option value="90" selected>최근 90일 (하락장 구간)</option><option value="180">최근 180일 (상승·하락 섞임, 10분 안팎)</option></select></div>
 <div><label for="f">편도 수수료 %</label><input id="f" type="number" step="0.01" min="0" max="1" value="0.04"></div></div>
 <label for="ratio">당일 고저폭 손절 하한 (v5.4 핵심 수정)</label>
-<select id="ratio"><option value="0.5" selected>당일 고저폭 × 0.5 (기본)</option><option value="0.35">× 0.35 (완화)</option><option value="0.25">× 0.25</option><option value="0">끔 — 비교군</option></select>
+<select id="ratio"><option value="0" selected>끔 (기본 — 12/04 검증값)</option><option value="0.15">당일 고저폭 × 0.15</option><option value="0.25">× 0.25</option><option value="0.5">× 0.5 (예전 기본값)</option></select>
 <div class="note">값을 바꿔 두세 번 돌리면 "거래 수가 얼마나 줄고 평균 R이 얼마나 올라가는지"가 숫자로 나옵니다. 그 표가 이번 수정의 검증입니다.</div>
 <label class="chk"><input type="checkbox" id="partial" checked><span><b>원금 회수(1R) 분할 익절</b><br>끄면 1차 목표 전량 청산으로 계산합니다.</span></label>
 <button class="btn" id="go">▶ 백테스트 시작</button></div>
